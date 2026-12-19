@@ -1,0 +1,7 @@
+/vendor/
+.idea/
+.phpunit.cache/
+.php-cs-fixer.cache
+coverage.xml
+/composer.lock
+.phpunit.result.cache
