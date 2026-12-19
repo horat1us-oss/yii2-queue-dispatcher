@@ -6,6 +6,7 @@ namespace Horat1us\Yii\Queue\Tests;
 
 use Horat1us\Yii\Queue\AfterCommit;
 use Horat1us\Yii\Queue\Dispatcher;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use yii\base\InvalidCallException;
 use yii\db\Connection;
@@ -78,6 +79,52 @@ final class TransactionTest extends TestCase
         self::assertSame([2], $this->queue->ids);
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testFailedCommitDoesNotHoldJobsInNextTransaction(bool $commit): void
+    {
+        $this->db->createCommand('PRAGMA foreign_keys = ON')->execute();
+        $this->db->createCommand('CREATE TABLE parent (id INTEGER PRIMARY KEY)')->execute();
+        $this->db->createCommand(
+            'CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)',
+        )->execute();
+
+        $tx = $this->db->beginTransaction();
+        AfterCommit::hold(queue: $this->queue, db: $this->db);
+        $this->db->createCommand('INSERT INTO child VALUES (999)')->execute();
+        self::assertNull($this->queue->push(new Job(1)));
+        try {
+            $tx->commit();
+            self::fail('Expected the deferred foreign key check to fail');
+        } catch (\PDOException $exception) {
+            self::assertSame('23000', $exception->getCode());
+            // SQLite leaves the PDO transaction open. Yii has already marked it inactive.
+            $this->db->pdo->rollBack();
+        }
+
+        $next = $this->db->beginTransaction();
+        $this->queue->push(new Job(2));
+        if ($commit) {
+            $next->commit();
+        } else {
+            $next->rollBack();
+        }
+        self::assertSame([2], $this->queue->ids);
+    }
+
+    public function testNewTransactionDiscardsStaleHoldAfterClose(): void
+    {
+        $this->db->beginTransaction();
+        AfterCommit::hold(queue: $this->queue, db: $this->db);
+        $this->queue->push(new Job(1));
+        $this->db->close();
+
+        $tx = $this->db->beginTransaction();
+        self::assertNotNull($this->queue->push(new Job(2)));
+        $tx->commit();
+        self::assertSame([2], $this->queue->ids);
+    }
+
     public function testSavepointReleaseAndRollbackLeaveJobsForOuterCommit(): void
     {
         $outer = $this->db->beginTransaction();
@@ -133,15 +180,19 @@ final class TransactionTest extends TestCase
         AfterCommit::hold(queue: $this->queue, db: $this->db);
     }
 
-    public function testDispatcherLogsFailureAndContinuesAfterCommit(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testDispatcherLogsFailureAndContinues(bool $inTransaction): void
     {
+        $offset = count(\Yii::getLogger()->messages);
         $this->queue->failOn = 1;
-        $tx = $this->db->beginTransaction();
+        $tx = $inTransaction ? $this->db->beginTransaction() : null;
         $this->dispatcher->push(new Job(1), $this->db);
         $this->dispatcher->push(new Job(2), $this->db);
-        $tx->commit();
+        $tx?->commit();
         self::assertSame([2], $this->queue->ids);
-        $errors = array_filter(\Yii::getLogger()->messages, static fn(array $entry)
+        $messages = array_slice(\Yii::getLogger()->messages, $offset);
+        $errors = array_filter($messages, static fn(array $entry)
             => $entry[1] === Logger::LEVEL_ERROR && $entry[2] === Dispatcher::class);
         self::assertCount(1, $errors);
         self::assertStringContainsString('Queue unavailable', reset($errors)[0]);

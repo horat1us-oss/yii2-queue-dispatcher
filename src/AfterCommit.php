@@ -20,7 +20,7 @@ use yii\queue;
  * Opt-in for a scope: it detaches itself when the outermost transaction commits or rolls back.
  * - A held push returns `null` instead of the message id.
  * - A savepoint rolled back inside the transaction fires no event: jobs pushed within it are still pushed on commit.
- * - If the connection closes without a transaction event, detach the hold before reusing the queue.
+ * - If commit fails without an event, detach before the next push. The next outer transaction clears stale jobs.
  *
  * With `dropUntilDetached`, the `drop` filter stays after the transaction ends, until {@see detach()}: it also
  * catches jobs that other components push from their own commit handlers, after this one has detached (see README).
@@ -34,7 +34,7 @@ final class AfterCommit
 
     private readonly \Closure $onPush;
     private readonly \Closure $onCommit;
-    private readonly \Closure $onRollback;
+    private readonly \Closure $onDiscard;
 
     /**
      * @param class-string[] $drop
@@ -47,7 +47,7 @@ final class AfterCommit
     ) {
         $this->onPush = $this->capture(...);
         $this->onCommit = $this->release(...);
-        $this->onRollback = $this->discard(...);
+        $this->onDiscard = $this->discard(...);
     }
 
     /**
@@ -72,7 +72,8 @@ final class AfterCommit
         $self = new self($queue, $db, $drop, $dropUntilDetached);
         $queue->on(queue\Queue::EVENT_BEFORE_PUSH, $self->onPush);
         $db->on(db\Connection::EVENT_COMMIT_TRANSACTION, $self->onCommit);
-        $db->on(db\Connection::EVENT_ROLLBACK_TRANSACTION, $self->onRollback);
+        $db->on(db\Connection::EVENT_ROLLBACK_TRANSACTION, $self->onDiscard);
+        $db->on(db\Connection::EVENT_BEGIN_TRANSACTION, $self->onDiscard);
 
         return $self;
     }
@@ -130,6 +131,7 @@ final class AfterCommit
         $this->holding = false;
         $this->held = [];
         $this->db->off(db\Connection::EVENT_COMMIT_TRANSACTION, $this->onCommit);
-        $this->db->off(db\Connection::EVENT_ROLLBACK_TRANSACTION, $this->onRollback);
+        $this->db->off(db\Connection::EVENT_ROLLBACK_TRANSACTION, $this->onDiscard);
+        $this->db->off(db\Connection::EVENT_BEGIN_TRANSACTION, $this->onDiscard);
     }
 }

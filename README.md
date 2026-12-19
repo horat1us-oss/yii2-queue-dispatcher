@@ -37,10 +37,16 @@ Yii::$app->db->transaction(function ($db) use ($dispatcher) {
 });
 ```
 
-The dispatcher compares serialized jobs per connection. Cancellation returns
-`false` if no matching job is pending. Outside a transaction each push goes
-straight to the queue with the configured `delay` in seconds (default zero).
-The dispatcher logs push exceptions through Yii and continues with later jobs.
+Within a transaction, the dispatcher uses PHP's `serialize()` to compare jobs
+per connection, regardless of the queue serializer. Different timestamps make
+otherwise identical jobs distinct. A job containing a closure can throw during
+serialization in `push()` or `cancel()`. Cancellation returns `false` when no
+matching job is pending.
+
+Outside a transaction each push goes straight to the queue with the configured
+`delay` in seconds (default zero). For both immediate and after-commit pushes,
+the dispatcher logs exceptions from queue resolution or delivery through Yii
+and continues with later jobs.
 
 ## Hold direct queue pushes
 
@@ -51,17 +57,27 @@ delay, priority and time to run, and replay in order, including duplicates.
 ```php
 use Horat1us\Yii\Queue\AfterCommit;
 
-Yii::$app->db->transaction(function () {
-    AfterCommit::hold(drop: [RefreshJob::class]);
-    Yii::$app->queue->delay(30)->push(new ExportJob(['id' => 42]));
-    Yii::$app->queue->push(new RefreshJob()); // Dropped.
-});
+$hold = null;
+try {
+    Yii::$app->db->transaction(function ($db) use (&$hold) {
+        $hold = AfterCommit::hold(drop: [RefreshJob::class], db: $db);
+        Yii::$app->queue->delay(30)->push(new ExportJob(['id' => 42]));
+        Yii::$app->queue->push(new RefreshJob()); // Dropped.
+    });
+} finally {
+    $hold?->detach();
+}
 ```
 
-The filter also applies to dispatcher jobs on the same queue. Normally the
-hold detaches on commit or rollback. For later commit handlers, pass
-`dropUntilDetached: true` and call `detach()` on the returned hold in a
-`finally` block around the transaction. Detaching early discards held jobs.
+The hold covers **every push to that queue instance**, including dispatcher
+jobs and writes made on another connection. A rollback on the watched
+connection discards all held jobs. Queue `EVENT_BEFORE_PUSH` handlers registered
+before the hold run twice for replayed jobs, once at capture and again at replay.
+
+Normally the hold detaches on outer commit or rollback. The example wraps the
+outermost transaction in `try/finally` so cleanup also runs if commit fails.
+Detaching early discards pending jobs. To keep filtering jobs from later commit
+handlers, pass `dropUntilDetached: true` and keep the `finally` block.
 A replay exception propagates after commit and stops the remaining replay.
 
 ## Transaction boundaries
@@ -70,8 +86,11 @@ A replay exception propagates after commit and stops the remaining replay.
   inside that savepoint still run if the outer transaction commits.
 - Pending jobs live in memory. A crash between commit and enqueue can lose
   jobs. Use a transactional outbox if delivery must survive process failure.
-- If a transaction ends without a Yii event, the dispatcher clears stale jobs
-  on the next outer begin. Explicitly detach any hold before reusing the queue.
+- A failed commit or closed connection can leave Yii without a commit or
+  rollback event. Both classes discard stale jobs when the next outermost
+  transaction begins on that connection. Until then, an attached hold still
+  captures pushes, and those jobs will also be discarded. Call `detach()`
+  before reusing the queue, as shown above.
 
 ## Development
 
