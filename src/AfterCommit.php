@@ -32,7 +32,11 @@ final class AfterCommit
 
     private bool $holding = true;
 
+    /** @var \WeakReference<base\Event>|null */
+    private ?\WeakReference $committing = null;
+
     private readonly \Closure $onPush;
+    private readonly \Closure $onCommitted;
     private readonly \Closure $onCommit;
     private readonly \Closure $onDiscard;
 
@@ -46,8 +50,9 @@ final class AfterCommit
         private readonly bool $dropUntilDetached,
     ) {
         $this->onPush = $this->capture(...);
+        $this->onCommitted = $this->markCommitted(...);
         $this->onCommit = $this->release(...);
-        $this->onDiscard = $this->discard(...);
+        $this->onDiscard = $this->discardIfStale(...);
     }
 
     /**
@@ -71,6 +76,7 @@ final class AfterCommit
 
         $self = new self($queue, $db, $drop, $dropUntilDetached);
         $queue->on(queue\Queue::EVENT_BEFORE_PUSH, $self->onPush);
+        $db->on(db\Connection::EVENT_COMMIT_TRANSACTION, $self->onCommitted, null, false);
         $db->on(db\Connection::EVENT_COMMIT_TRANSACTION, $self->onCommit);
         $db->on(db\Connection::EVENT_ROLLBACK_TRANSACTION, $self->onDiscard);
         $db->on(db\Connection::EVENT_BEGIN_TRANSACTION, $self->onDiscard);
@@ -101,8 +107,28 @@ final class AfterCommit
         }
     }
 
-    private function release(): void
+    // Earlier commit handlers can open another transaction on this connection.
+    // Keep the original event identity without extending its lifetime if delivery is interrupted.
+    private function markCommitted(base\Event $event): void
     {
+        if ($this->committing?->get() === null) {
+            $this->committing = \WeakReference::create($event);
+        }
+    }
+
+    private function discardIfStale(): void
+    {
+        if ($this->committing?->get() === null) {
+            $this->discard();
+        }
+    }
+
+    private function release(base\Event $commit): void
+    {
+        if ($this->committing?->get() !== $commit) {
+            return;
+        }
+
         $held = $this->held;
         $this->discard();
         foreach ($held as $event) {
@@ -130,6 +156,7 @@ final class AfterCommit
     {
         $this->holding = false;
         $this->held = [];
+        $this->db->off(db\Connection::EVENT_COMMIT_TRANSACTION, $this->onCommitted);
         $this->db->off(db\Connection::EVENT_COMMIT_TRANSACTION, $this->onCommit);
         $this->db->off(db\Connection::EVENT_ROLLBACK_TRANSACTION, $this->onDiscard);
         $this->db->off(db\Connection::EVENT_BEGIN_TRANSACTION, $this->onDiscard);

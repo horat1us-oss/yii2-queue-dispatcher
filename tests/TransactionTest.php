@@ -125,6 +125,58 @@ final class TransactionTest extends TestCase
         self::assertSame([2], $this->queue->ids);
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testEarlierCommitHandlerCanRunAnotherTransaction(bool $commit): void
+    {
+        $this->db->on(Connection::EVENT_COMMIT_TRANSACTION, function () use ($commit) {
+            static $running = false;
+            if ($running) {
+                return;
+            }
+            $running = true;
+            $other = $this->db->beginTransaction();
+            if ($commit) {
+                $other->commit();
+            } else {
+                $other->rollBack();
+            }
+            self::assertSame([], $this->queue->ids);
+            $running = false;
+        });
+
+        $tx = $this->db->beginTransaction();
+        AfterCommit::hold(queue: $this->queue, db: $this->db);
+        $this->queue->push(new Job(1));
+        $this->dispatcher->push(new Job(2), $this->db);
+        $tx->commit();
+
+        self::assertSame([1, 2], $this->queue->ids);
+        self::assertNotNull($this->queue->push(new Job(3)));
+        self::assertSame([1, 2, 3], $this->queue->ids);
+    }
+
+    public function testFinallyDetachesHoldWhenEarlierCommitHandlerThrows(): void
+    {
+        $this->db->on(Connection::EVENT_COMMIT_TRANSACTION, static function () {
+            throw new \RuntimeException('Commit handler failed');
+        });
+        $tx = $this->db->beginTransaction();
+        $hold = AfterCommit::hold(queue: $this->queue, db: $this->db);
+        $this->queue->push(new Job(1));
+        try {
+            $tx->commit();
+            self::fail('Expected the commit handler to throw');
+        } catch (\RuntimeException $exception) {
+            self::assertSame('Commit handler failed', $exception->getMessage());
+        } finally {
+            $hold->detach();
+        }
+
+        $this->queue->push(new Job(2));
+        self::assertSame([2], $this->queue->ids);
+    }
+
     public function testSavepointReleaseAndRollbackLeaveJobsForOuterCommit(): void
     {
         $outer = $this->db->beginTransaction();

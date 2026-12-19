@@ -75,13 +75,18 @@ connection discards all held jobs. Queue `EVENT_BEFORE_PUSH` handlers registered
 before the hold run twice for replayed jobs, once at capture and again at replay.
 
 Normally the hold detaches on outer commit or rollback. The example wraps the
-outermost transaction in `try/finally` so cleanup also runs if commit fails.
+outermost transaction in `try/finally` so cleanup also runs if commit fails
+or an earlier handler throws before replay. An exception trace may retain
+the commit event, so explicitly detach in this case.
 Detaching early discards pending jobs. To keep filtering jobs from later commit
 handlers, pass `dropUntilDetached: true` and keep the `finally` block.
 A replay exception propagates after commit and stops the remaining replay.
 
 ## Transaction boundaries
 
+- If an earlier commit handler starts another transaction on the same connection,
+  its commit or rollback leaves the original jobs pending. They replay once when
+  the original commit event reaches the hold.
 - Yii2 emits no transaction event for a savepoint rollback. Jobs scheduled
   inside that savepoint still run if the outer transaction commits.
 - Pending jobs live in memory. A crash between commit and enqueue can lose
