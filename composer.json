@@ -1,0 +1,51 @@
+{
+  "name": "horat1us/yii2-queue-dispatcher",
+  "description": "Dispatch Yii2 queue jobs after a database transaction commits",
+  "type": "library",
+  "require": {
+    "php": ">=8.4",
+    "yiisoft/yii2": "^2.0.53",
+    "yiisoft/yii2-queue": "^2.3"
+  },
+  "require-dev": {
+    "friendsofphp/php-cs-fixer": "^3.95",
+    "horat1us/yii2-asset-free": "^1.0.1",
+    "phpunit/phpunit": "^13.4"
+  },
+  "license": "MIT",
+  "authors": [
+    {
+      "name": "horat1us",
+      "email": "git-public@alias.horatius.dev"
+    }
+  ],
+  "minimum-stability": "stable",
+  "config": {
+    "sort-packages": true,
+    "platform": {
+      "php": "8.4.1"
+    },
+    "allow-plugins": {
+      "yiisoft/yii2-composer": true
+    }
+  },
+  "autoload": {
+    "psr-4": {
+      "Horat1us\\Yii\\Queue\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Horat1us\\Yii\\Queue\\Tests\\": "tests/"
+    },
+    "files": [
+      "vendor/yiisoft/yii2/Yii.php"
+    ]
+  },
+  "scripts": {
+    "lint": "./vendor/bin/php-cs-fixer check --diff",
+    "fix": "./vendor/bin/php-cs-fixer fix",
+    "test": "./vendor/bin/phpunit",
+    "cover": "./vendor/bin/phpunit --coverage-clover=coverage.xml"
+  }
+}
