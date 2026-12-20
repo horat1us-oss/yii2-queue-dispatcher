@@ -85,8 +85,9 @@ A replay exception propagates after commit and stops the remaining replay.
 ## Transaction boundaries
 
 - If an earlier commit handler starts another transaction on the same connection,
-  its commit or rollback leaves the original jobs pending. They replay once when
-  the original commit event reaches the hold.
+  the hold also captures pushes to the same queue during that transaction.
+  Even if the second transaction rolls back, those jobs replay alongside the
+  original jobs when the original commit event reaches the hold.
 - Yii2 emits no transaction event for a savepoint rollback. Jobs scheduled
   inside that savepoint still run if the outer transaction commits.
 - Pending jobs live in memory. A crash between commit and enqueue can lose
