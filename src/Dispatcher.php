@@ -14,10 +14,9 @@ use yii\queue;
  * For components that ask for the same job several times in one transaction: a model saved twice,
  * or several models whose changes affect one export.
  *
- * Register it as a singleton, so every caller shares the pending jobs:
+ * The Yii extension registers a singleton unless the application defines its own dispatcher.
  *
  * ```php
- * \Yii::$container->setSingleton(Dispatcher::class);
  * \Yii::$container->get(Dispatcher::class)->push(new ExportJob(['id' => $model->id]), $model::getDb());
  * ```
  *

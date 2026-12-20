@@ -19,13 +19,17 @@ Requires PHP 8.4+ with Yii2 and yii2-queue. Tested on PHP 8.4, PHP 8.5.
 
 ## Dispatch and cancel jobs
 
-Register a singleton so callers share pending jobs. The default queue component
-is `queue`. Pass the same database connection that owns the transaction.
+Yii registers `Dispatcher` as a lazy singleton through the extension bootstrap.
+Allow `yiisoft/yii2-composer` in your application's Composer `config.allow-plugins`
+so Yii can discover the extension. Callers that resolve the same singleton share
+pending jobs for deduplication and cancellation.
+
+The default queue component is `queue`. Pass the same database connection that
+owns the transaction.
 
 ```php
 use Horat1us\Yii\Queue\Dispatcher;
 
-Yii::$container->setSingleton(Dispatcher::class);
 $dispatcher = Yii::$container->get(Dispatcher::class);
 
 Yii::$app->db->transaction(function ($db) use ($dispatcher) {
@@ -47,6 +51,24 @@ Outside a transaction each push goes straight to the queue with the configured
 `delay` in seconds (default zero). For both immediate and after-commit pushes,
 the dispatcher logs exceptions from queue resolution or delivery through Yii
 and continues with later jobs.
+
+### Configure the dispatcher
+
+The extension preserves existing container definitions, including non-singletons.
+To share one dispatcher with a custom delay, add this to your application config.
+
+```php
+'container' => [
+    'singletons' => [
+        \Horat1us\Yii\Queue\Dispatcher::class => ['delay' => 3],
+    ],
+],
+```
+
+Yii applies this configuration before loading extensions. An application bootstrap
+can also call `Yii::$container->setSingleton(Dispatcher::class, ['delay' => 3])`
+before any caller resolves the dispatcher. In scripts or tests outside a Yii
+application, register it yourself with `Yii::$container->setSingleton(Dispatcher::class)`.
 
 ## Hold direct queue pushes
 

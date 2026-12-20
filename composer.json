@@ -1,7 +1,7 @@
 {
   "name": "horat1us/yii2-queue-dispatcher",
   "description": "Dispatch Yii2 queue jobs after a database transaction commits",
-  "type": "library",
+  "type": "yii2-extension",
   "require": {
     "php": ">=8.4",
     "yiisoft/yii2": "^2.0.53",
@@ -41,6 +41,9 @@
     "files": [
       "vendor/yiisoft/yii2/Yii.php"
     ]
+  },
+  "extra": {
+    "bootstrap": "Horat1us\\Yii\\Queue\\Bootstrap"
   },
   "scripts": {
     "lint": "./vendor/bin/php-cs-fixer check --diff",
